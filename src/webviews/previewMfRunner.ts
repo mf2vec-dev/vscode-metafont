@@ -4,10 +4,27 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import * as types from '../base/types';
+import { parseBackdrop, BackdropDeclaration } from './glyphBackdrop';
+
+let previewDiagnostics: vscode.OutputChannel | undefined;
+
+function previewError(message: string) {
+  previewDiagnostics ??= vscode.window.createOutputChannel('METAFONT Preview');
+  previewDiagnostics.appendLine(message);
+  previewDiagnostics.show(true);
+}
+
+// MF displays non-ASCII path bytes as ^^xx in its transcript.
+function decodeMfFilename(name: string) {
+  return name.replace(/(?:\^\^[0-9a-f]{2})+/gi, (bytes) =>
+    Buffer.from(bytes.replace(/\^\^/g, ''), 'hex').toString('utf8'));
+}
 
 export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = true, createPictures = true, logLigtables = false) {
   // TODO make a temp dir only once, not every time
-  const workspacePath = vscode.workspace.workspaceFolders?.at(0)?.uri.fsPath; // todo option to select other than 0 for multiple workspaces
+  const jobDir = path.dirname(absFilePath);
+  const workspacePath = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(absFilePath))?.uri.fsPath;
+  const mfInputs = [workspacePath, process.env.MFINPUTS ?? ''].filter((value) => value !== undefined).join(path.delimiter);
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'vscode-metafont-preview-'));
   let mf2vecFirstLine = '\\';
   if (logPaths && createPictures) {
@@ -102,7 +119,10 @@ export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = 
   mf2vecFirstLine += (
     'def special expr e=message"@mf2vec@special";show (0,0)..cycle;show e;message"@mf2vec@";enddef;'
     + 'def numspecial expr e=message"@mf2vec@numspecial";show e;message"@mf2vec@";enddef;'
-    + 'def shipout expr e=message"@mf2vec@shipout";show (0,0)..cycle;show hppp,charcode,charext,charwd,charht,chardp,charic,xoffset,yoffset,e;message"@mf2vec@";enddef;'
+    + 'def shipout expr e=message"@mf2vec@shipout";show (0,0)..cycle;show hppp,charcode,charext,charwd,charht,chardp,charic,xoffset,yoffset,designsize,e;message"@mf2vec@";enddef;'
+    + 'boolean mc_previewing;mc_previewing:=true;'
+    + 'def mc_preview_backdrop(expr f,im,tl,sz,o,em,a,alpha)='
+      + 'message"@mf2vec@backdrop";show (0,0)..cycle;show f,im,tl,sz,o,em,a,alpha;message"@mf2vec@";enddef;'
     + 'let __mfIIvec__input__=input;'
     + 'def input='
       + 'message"@mf2vec@input";'
@@ -117,34 +137,55 @@ export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = 
     + 'def openwindow text t=enddef;'
     + 'displaying:=0;'
     + firstLine
-    + 'input ' + absFilePath + ';'
+    + 'input "' + path.basename(absFilePath) + '";'
   );
   const mfArgs = [
-    '-interaction=batchmode',
+    '-interaction=nonstopmode',
+    '-halt-on-error',
     '-output-directory=' + tmpDir,
     mf2vecFirstLine
   ];
-  childProcess.spawnSync( // sync since log file is needed
+  const result = childProcess.spawnSync( // sync since log file is needed
     'mf',
     mfArgs,
-    { cwd: workspacePath }
+    { cwd: jobDir, env: { ...process.env, MFINPUTS: mfInputs }, maxBuffer: 32 * 1024 * 1024 }
   );
 
   const logFileName = readdirSync(tmpDir).filter((fn) => fn.endsWith('.log'))[0];
-  if (logFileName === undefined) {
+  if (logFileName === undefined || result.status !== 0) {
+    const log = logFileName === undefined ? '' : readFileSync(path.join(tmpDir, logFileName), 'utf-8');
+    const output = result.stdout?.toString() ?? '';
+    const lines = (log || output).split(/\r?\n/);
+    const errorIndex = lines.findIndex((line) => line.startsWith('!'));
+    const diagnostic = errorIndex < 0 ? lines.slice(-30) : lines.slice(Math.max(0, errorIndex - 2), errorIndex + 30);
+    previewError([absFilePath, result.error?.message ?? `MF exit: ${result.status}`, ...diagnostic].join('\n'));
+    rm(tmpDir, { recursive: true }, () => {});
     return [];
   }
   const logContent = readFileSync(path.join(tmpDir, logFileName), 'utf-8');
 
-  const logMatches = [...logContent.matchAll(/@mf2vec@(input|contour|doublepath|special|numspecial|shipout|ligtable|::?|kern|p?=:p?(?:gg?)?|skipto)\s(.*?)\n@mf2vec@/gms)];
+  const logMatches = [...logContent.matchAll(/@mf2vec@(input|contour|doublepath|special|numspecial|shipout|backdrop|ligtable|::?|kern|p?=:p?(?:gg?)?|skipto)\s(.*?)\n@mf2vec@/gms)];
   let commands: types.MfCommand[] = [];
   let curAbsFilePath = absFilePath;
+  const inputStack = [absFilePath];
+  let lastRecordEnd = 0;
+  let pendingBackdrop: BackdropDeclaration | undefined;
+  let backdropError: string | undefined;
   let skiptos: {[key: number]: number[]} = {};
   for (let i = 0; i < logMatches.length; i++) {
     const logMatch = logMatches[i];
     if (logMatch === undefined || logMatch[1] === undefined || logMatch[2] === undefined) {
       continue;
     }
+    // MF reports file returns as closing parentheses outside the structured
+    // records. Consume runs of returns/character progress markers only.
+    // Ordinary macro-only and nested inputs therefore restore the caller.
+    const gap = logContent.slice(lastRecordEnd, logMatch.index);
+    const progress = gap.match(/^\s*(?:(?:\[\d+\]|\))\s*)*/)?.[0] ?? '';
+    const returnCount = (progress.match(/\)/g) ?? []).length;
+    inputStack.length = Math.max(1, inputStack.length - returnCount);
+    curAbsFilePath = inputStack.at(-1)!;
+    lastRecordEnd = (logMatch.index ?? 0) + logMatch[0].length;
     const cmdName = logMatch[1];
     let cmdBody = logMatch[2];
     let cmdBodyItems = cmdBody.split(/\n>> /); // split show commands // todo keep or remove >> for every item
@@ -159,11 +200,11 @@ export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = 
       pathStr = null;
     }
     if (cmdName === 'input') {
-      const filePathMatch = cmdBody.match(/^\((.*)\)?$/);
+      const filePathMatch = cmdBody.replace(/\r?\n|\r$/g, '').match(/^\((.*)$/);
       if (filePathMatch && filePathMatch[1]) {
-        curAbsFilePath = filePathMatch[1];
-        if (workspacePath) {
-          curAbsFilePath = path.resolve(workspacePath, curAbsFilePath);
+        curAbsFilePath = path.resolve(jobDir, decodeMfFilename(filePathMatch[1]));
+        if (curAbsFilePath !== inputStack.at(-1)) {
+          inputStack.push(curAbsFilePath);
         }
       }
     } else if (cmdName === 'contour' || cmdName === 'doublepath') {
@@ -231,9 +272,16 @@ export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = 
           i += 2;
         }
       }
+    } else if (cmdName === 'backdrop') {
+      try {
+        if (pendingBackdrop) { throw new Error('Only one backdrop per glyph is supported'); }
+        pendingBackdrop = parseBackdrop(cmdBodyItems.slice(1), curAbsFilePath);
+      } catch (error) {
+        backdropError = curAbsFilePath + ": " + (error instanceof Error ? error.message : String(error));
+      }
     } else if (cmdName === 'shipout') {
       cmdBodyItems = cmdBodyItems.slice(1); // slice first item (path with line number) off
-      if (cmdBodyItems[0] === undefined || cmdBodyItems[1] === undefined || cmdBodyItems[2] === undefined || cmdBodyItems[3] === undefined || cmdBodyItems[4] === undefined || cmdBodyItems[5] === undefined || cmdBodyItems[6] === undefined || cmdBodyItems[7] === undefined || cmdBodyItems[8] === undefined || cmdBodyItems[9] === undefined) {
+      if (cmdBodyItems[0] === undefined || cmdBodyItems[1] === undefined || cmdBodyItems[2] === undefined || cmdBodyItems[3] === undefined || cmdBodyItems[4] === undefined || cmdBodyItems[5] === undefined || cmdBodyItems[6] === undefined || cmdBodyItems[7] === undefined || cmdBodyItems[8] === undefined || cmdBodyItems[9] === undefined || cmdBodyItems[10] === undefined) {
         continue;
       }
       const hppp = parseFloat(cmdBodyItems[0]);
@@ -249,8 +297,13 @@ export function runMfForPreview(absFilePath: string, firstLine = '', logPaths = 
         charic: hppp*parseFloat(cmdBodyItems[6]),
         xoffset: parseFloat(cmdBodyItems[7]),
         yoffset: parseFloat(cmdBodyItems[8]),
-        picture: parsePictureString(cmdBodyItems[9], line, curAbsFilePath)
+        pixelsPerEm: hppp * parseFloat(cmdBodyItems[9]),
+        picture: parsePictureString(cmdBodyItems[10], line, curAbsFilePath)
       };
+      if (pendingBackdrop) { shipout.backdrop = pendingBackdrop; }
+      if (backdropError) { shipout.backdropError = backdropError; }
+      pendingBackdrop = undefined;
+      backdropError = undefined;
       commands.push(shipout);
     } else if (cmdName === 'ligtable') {
       const kerns: types.MfLigtable['kerns'] = [];

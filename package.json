@@ -37,7 +37,8 @@
           "METAFONT"
         ],
         "extensions": [
-          ".mf"
+          ".mf",
+          ".me"
         ],
         "configuration": "./language-configuration.json",
         "icon": {
@@ -431,12 +432,14 @@
     "watch": "npm run setUp && tsc -watch -p ./",
     "pretest": "npm run compile && npm run lint",
     "test": "node ./out/test/runTest.js",
+    "test:macrame": "mocha --ui tdd out/test/glyphBackdrop.test.js",
+    "package:vsix": "npm run compile && npm run test:macrame && npm exec --yes --package=@vscode/vsce@3.2.1 -- vsce package --out ../vscode-metafont-macrame.vsix",
     "lint": "eslint src --ext ts",
     "setUp": "node ./setUpWebviews.js && node ./setUpLanguage.js && npm run copyWebviews && npm run copyTestFixtures",
-    "copyWebviews": "cp ./src/webviews/src/webview.css ./out/webviews/src/webview.css && npm run copyGeometryWebview && npm run copyTableWebview",
-    "copyGeometryWebview": "cp ./src/webviews/src/geometryWebview.html ./out/webviews/src/geometryWebview.html && cp ./src/webviews/src/geometryWebview.css ./out/webviews/src/geometryWebview.css",
-    "copyTableWebview": "cp ./src/webviews/src/tableWebview.html ./out/webviews/src/tableWebview.html && cp ./src/webviews/src/tableWebview.css ./out/webviews/src/tableWebview.css",
-    "copyTestFixtures": "mkdir -p ./out/test && cp -r ./src/test/fixtures/ ./out/test/"
+    "copyWebviews": "node ./copyAssets.cjs webviews && npm run copyGeometryWebview && npm run copyTableWebview",
+    "copyGeometryWebview": "node ./copyAssets.cjs geometry",
+    "copyTableWebview": "node ./copyAssets.cjs table",
+    "copyTestFixtures": "node ./copyAssets.cjs fixtures"
   },
   "dependencies": {
     "@vscode/codicons": "^0.0.35",

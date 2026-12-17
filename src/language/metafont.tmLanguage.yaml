@@ -2,6 +2,7 @@ $schema: https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlangua
 name: METAFONT
 fileTypes:
   - .mf
+  - .me
 _patterns: # everything here needs to be escaped as needed for regex
   - &tokenSeparator !join [ # this will be ignored by metafont but separates tokens
       '\s*', # todo newline doesn't work

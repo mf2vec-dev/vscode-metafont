@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import type { BackdropDeclaration } from '../webviews/glyphBackdrop';
 
 export type BezierCurveTo = {
   cp1: [number, number];
@@ -44,6 +45,9 @@ export type MfShipout = {
   charic: number;
   xoffset: number;
   yoffset: number;
+  pixelsPerEm?: number;
+  backdrop?: BackdropDeclaration;
+  backdropError?: string;
   picture?: MfPicture;
 };
 export type MfLigtable = {
@@ -129,6 +133,9 @@ export type PreviewShipout = {
     charic: number;
     xoffset: number;
     yoffset: number;
+    pixelsPerEm?: number;
+    backdrop?: BackdropDeclaration;
+    backdropError?: string;
     picture?: PreviewPicture;
   };
 };

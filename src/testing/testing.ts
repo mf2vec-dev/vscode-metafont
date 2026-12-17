@@ -32,7 +32,7 @@ function initTestDiscovering(context: vscode.ExtensionContext) {
 
     return Promise.all(
       vscode.workspace.workspaceFolders.map(async (workspaceFolder) => {
-        const pattern = new vscode.RelativePattern(workspaceFolder, '**/test_*.mf');
+        const pattern = new vscode.RelativePattern(workspaceFolder, '**/test_*.{mf,me}');
         const watcher = vscode.workspace.createFileSystemWatcher(pattern);
 
         watcher.onDidCreate((uri) => getOrCreateFileTestItem(uri, workspaceFolder));
@@ -62,6 +62,17 @@ function initTestDiscovering(context: vscode.ExtensionContext) {
   return testController;
 }
 
+// The Testing panel and regression tests use the same invocation.
+export function runMfTest(filePath: string, workspacePath?: string) {
+  const parentDir = path.dirname(filePath);
+  const mfInputs = [workspacePath, process.env.MFINPUTS ?? ''].filter((value) => value !== undefined).join(path.delimiter);
+  return childProcess.spawnSync('mf', [
+    '-interaction=nonstopmode',
+    '-output-directory=' + parentDir,
+    '\\' + 'input "' + path.basename(filePath) + '";'
+  ], { cwd: parentDir, env: { ...process.env, MFINPUTS: mfInputs } });
+}
+
 function initTestRunning(controller: vscode.TestController) {
   function runHandler(
     request: vscode.TestRunRequest,
@@ -89,28 +100,16 @@ function initTestRunning(controller: vscode.TestController) {
         continue;
       }
 
-      const parentDir = path.resolve(testItem.uri.fsPath, '..');
-
       run.appendOutput(`Running ${testItem.label}\r\n\r\n`); // \r\n required as per vscode docs
       run.started(testItem);
 
-      const mfArgs = [
-        '-interaction=nonstopmode',
-        '-output-directory=' + parentDir,
-        '\\' + 'input ' + testItem.uri.fsPath + ';'
-      ];
       const testItemData = testData.get(testItem);
       const workspacePath = testItemData?.workspaceUri.fsPath;
-
       const start = Date.now();
-      const ret = childProcess.spawnSync(
-        'mf',
-        mfArgs,
-        { cwd: workspacePath }
-      );
+      const ret = runMfTest(testItem.uri.fsPath, workspacePath);
       const duration = Date.now() - start;
 
-      let stdout = ret.stdout.toString();
+      let stdout = ret.stdout?.toString() ?? ret.error?.message ?? '';
       stdout = stdout.replaceAll('\n', '\r\n'); // \r\n required as per vscode docs
       run.appendOutput(stdout);
       const returnStatus = ret.status;
