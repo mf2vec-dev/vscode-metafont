@@ -13,29 +13,20 @@ export function run(): Promise<void> {
   const testsRoot = __dirname;
 
   return new Promise((c, e) => {
-    const testFiles = new glob.Glob('**/**.test.js', { cwd: testsRoot });
-    const testFileStream = testFiles.stream();
-
-    testFileStream.on('data', (file) => {
-      mocha.addFile(path.resolve(testsRoot, file));
-    });
-    testFileStream.on('error', (err) => {
-      e(err);
-    });
-    testFileStream.on('end', () => {
-      try {
-        // Run the mocha test
-        mocha.run((failures) => {
-          if (failures > 0) {
-            e(new Error(`${failures} tests failed.`));
-          } else {
-            c();
-          }
-        });
-      } catch (err) {
-        console.error(err);
-        e(err);
+    try {
+      for (const file of glob.globSync('**/*.test.js', { cwd: testsRoot })) {
+        mocha.addFile(path.resolve(testsRoot, file));
       }
-    });
+      mocha.run((failures) => {
+        if (failures > 0) {
+          e(new Error(`${failures} tests failed.`));
+        } else {
+          c();
+        }
+      });
+    } catch (err) {
+      console.error(err);
+      e(err);
+    }
   });
 }

@@ -337,6 +337,37 @@ function drawGeom(preview: number, obj: any, grayedOut=false) {
   }
 }
 
+function drawBackdrop(preview: number, backdrop: {uri: string; scale: number; origin: number[]; cropOrigin: number[]; cropSize: number[]; imageSize: number[]; xoffset: number; yoffset: number; angle: number; opacity: number}) {
+  if (!getPreviewOption('preview-option-backdrop')) { return; }
+  // Outer transform is in SVG coordinates (positive y down); an MF positive
+  // rotation is counter-clockwise, hence its negative here.
+  const group = document.createElementNS(svgNs, 'g');
+  const {scale, origin, cropOrigin, cropSize, imageSize, xoffset, yoffset, angle} = backdrop;
+  group.setAttribute('transform',
+    `translate(${xoffset} ${-yoffset}) rotate(${-angle}) scale(${scale}) translate(${-origin[0]} ${-origin[1]})`);
+  group.setAttribute('opacity', String(backdrop.opacity));
+  group.setAttribute('pointer-events', 'none');
+  // Nested SVG clips the viewport only. The complete original image is
+  // referenced and is neither cropped nor rasterised on disk.
+  const viewport = document.createElementNS(svgNs, 'svg');
+  viewport.setAttribute('x', String(cropOrigin[0]));
+  viewport.setAttribute('y', String(cropOrigin[1]));
+  viewport.setAttribute('width', String(cropSize[0]));
+  viewport.setAttribute('height', String(cropSize[1]));
+  viewport.setAttribute('viewBox', `${cropOrigin[0]} ${cropOrigin[1]} ${cropSize[0]} ${cropSize[1]}`);
+  viewport.setAttribute('overflow', 'hidden');
+  const image = document.createElementNS(svgNs, 'image');
+  image.setAttribute('href', backdrop.uri);
+  image.setAttribute('x', '0');
+  image.setAttribute('y', '0');
+  image.setAttribute('width', String(imageSize[0]));
+  image.setAttribute('height', String(imageSize[1]));
+  image.setAttribute('preserveAspectRatio', 'none');
+  viewport.appendChild(image);
+  group.appendChild(viewport);
+  previewContents[preview].appendChild(group);
+}
+
 let refreshData;
 function refresh(alsoResetTransforms=true) {
   if (refreshData !== undefined) {
@@ -351,9 +382,16 @@ function refresh(alsoResetTransforms=true) {
       previewTransforms.length = 0;
     }
     resetContentDims();
+    const backdropOption = document.getElementById('preview-option-backdrop');
+    if (backdropOption) {
+      backdropOption.style.display = refreshData.previewData.some(d => d.backdrop) ? '' : 'none';
+    }
     for (let previewI = 0; previewI < refreshData.previewData.length; previewI++) {
       addPreviewToPreviewContainer(alsoResetTransforms);
       const previewData = refreshData.previewData[previewI];
+      if (previewData.backdrop) {
+        drawBackdrop(previewI, previewData.backdrop);
+      }
       if (previewData.contentGeneralInfo) {
         contentDims.push({
           contentHeight: previewData.contentGeneralInfo.contentHeight,

@@ -5,6 +5,7 @@ import * as types from './types';
 
 export async function activateMfFileManager(ctx: vscode.ExtensionContext, projectFileManager: ProjectFileManager) {
   const mfFileManager = new MfFileManager(ctx, projectFileManager);
+  projectFileManager.mfFileManager = mfFileManager;
   await mfFileManager.asyncInit();
   vscode.commands.registerCommand('vscode-metafont.refresh-metafont-files-tree-data', () => mfFileManager.refreshFromFiles());
   return mfFileManager;
@@ -33,9 +34,12 @@ export class MfFileManager {
     this.ctx = ctx;
 
     // watch created and deleted .mf files
-    const watcher = vscode.workspace.createFileSystemWatcher('**/*.mf', false, true, false);
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{mf,me}', false, true, false);
     watcher.onDidCreate(
       (uri) => {
+        if (this.mfFiles.some((file) => file.uri.toString() === uri.toString())) {
+          return;
+        }
         this.mfFiles.push({ uri: uri, categoryIds: [types.MfFileCategoryId.unknown] });
         this.projectFileManager.updateProjectFile(); // todo required here?
         this.callRefreshCallbacks();
@@ -45,8 +49,14 @@ export class MfFileManager {
     );
     watcher.onDidDelete(
       (uri) => {
-        const deletedMfFileIndex = this.mfFiles.findIndex((file) => file.uri ? file.uri === uri : false);
+        const deletedMfFileIndex = this.mfFiles.findIndex((file) => file.uri.toString() === uri.toString());
+        if (deletedMfFileIndex < 0) {
+          return;
+        }
         this.mfFiles.splice(deletedMfFileIndex, 1);
+        if (this.defaultJobPath === uri.fsPath) {
+          this.setDefaultJobPath(undefined, false);
+        }
         this.projectFileManager.updateProjectFile();
         this.callRefreshCallbacks();
       },
@@ -73,7 +83,7 @@ export class MfFileManager {
   }
 
   async refreshFromFiles() {
-    const uris = await vscode.workspace.findFiles('**/*.mf');
+    const uris = await vscode.workspace.findFiles('**/*.{mf,me}');
     this.mfFiles = [];
     for (const uri of uris) {
       this.mfFiles.push({ uri: uri, categoryIds: [types.MfFileCategoryId.unknown] });
@@ -113,12 +123,16 @@ export class MfFileManager {
     return 0;
   }
 
-  setDefaultJobPath(path: string) {
+  setDefaultJobPath(path: string | undefined, persist = true) {
     if (this.defaultJobPath !== undefined) {
       this.mfDefaultJobDecorationProvider?._onDidChangeFileDecorations.fire(vscode.Uri.file(this.defaultJobPath)); // remove old
     }
     this.defaultJobPath = path;
-    this.mfDefaultJobDecorationProvider?._onDidChangeFileDecorations.fire(vscode.Uri.file(this.defaultJobPath)); // set new
-    this.projectFileManager.updateProjectFile();
+    if (this.defaultJobPath !== undefined) {
+      this.mfDefaultJobDecorationProvider?._onDidChangeFileDecorations.fire(vscode.Uri.file(this.defaultJobPath)); // set new
+    }
+    if (persist) {
+      this.projectFileManager.updateProjectFile();
+    }
   }
 }

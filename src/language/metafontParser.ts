@@ -3,7 +3,7 @@ import { spawnSync } from 'child_process';
 import * as _ from 'lodash';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 import { CompletionItemKind, Declaration, Definition } from 'vscode-languageserver/node';
 import { Input, MetafontDocumentManager, SemanticToken, SigHelp, SigHelpParam, TokenData, TokenFlag, TokenType } from './metafontDocumentManager';
@@ -674,24 +674,24 @@ export class MetafontParser {
           break replacedTokenSwitch;
         }
         const lineAfterInput = line.slice(inputTokenRange.end.character);
-        const filenameMatch = lineAfterInput.match(/^\s*([^\s;]*)/d);
+        const filenameMatch = lineAfterInput.match(/^\s*("[^"]+"|[^\s;]+)/d);
         if (filenameMatch === null || filenameMatch.indices === undefined) {
           break replacedTokenSwitch;
         }
-        const filenameMatch1 = filenameMatch[1];
+        const filenameMatch1 = filenameMatch[1]?.replace(/^"|"$/g, '');
         const filenameMatchIndices1 = filenameMatch.indices[1];
         if (filenameMatch1 === undefined || filenameMatchIndices1 === undefined) {
           break replacedTokenSwitch;
         }
-        // turn relative paths into absolute paths using cwd (workspace)
-        let inputPath = path.resolve(filenameMatch1);
-        if (!inputPath.endsWith('.mf') && !existsSync(inputPath) && existsSync(inputPath + '.mf')) {
-          inputPath += '.mf';
-        }
+        // Prefer the source directory; fall back to the workspace and kpsewhich.
+        const documentDir = path.dirname(fileURLToPath(textDocument.uri));
+        const candidates = [path.resolve(documentDir, filenameMatch1), path.resolve(filenameMatch1)];
+        const resolved = candidates.flatMap((candidate) => [candidate, candidate + '.mf']).find(existsSync);
+        let inputPath = resolved ?? candidates[0]!;
         if (!existsSync(inputPath)) {
           // cannot find in cwd (workspace)
           // use kpsewhich to find file
-          const ret = spawnSync('kpsewhich', ['-format=mf', filenameMatch1]);
+          const ret = spawnSync('kpsewhich', ['-format=mf', filenameMatch1], { cwd: documentDir });
           if (ret.status === 0) {
             const firstOutputLine = ret.stdout.toString().split('\n')[0];
             if (firstOutputLine !== undefined) {

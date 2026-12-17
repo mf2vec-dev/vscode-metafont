@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { loadGlyphBackdrop, GlyphBackdrop } from './glyphBackdrop';
 import { MfFileManager } from '../base/mfFileManager';
 import * as types from '../base/types';
 import { PreviewGeomItem } from '../base/types';
@@ -31,6 +32,7 @@ export abstract class GlyphPreviewWebviewManager extends SelectionWebviewManager
     this.startingRefresh();
     this.runMfIfNeeded();
     let titleBarItems: {[key: string]: any}[] = [];
+    let backdrop: GlyphBackdrop | undefined;
     let contentGeneralInfo;
     let contentGeneralItems;
     let aboveCursorItems;
@@ -89,6 +91,16 @@ export abstract class GlyphPreviewWebviewManager extends SelectionWebviewManager
                 value: toMfNumStr(nextShipout.data.yoffset)
               }
             );
+            try {
+              const d = nextShipout.data;
+              const root = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(absPath))?.uri.fsPath;
+              if (d.backdropError) { throw new Error(d.backdropError); }
+              if (d.backdrop) {
+                backdrop = loadGlyphBackdrop(d.backdrop, d.pixelsPerEm, root, d.xoffset, d.yoffset);
+              }
+            } catch (error) {
+              titleBarItems.push({kind: 'value', label: 'Backdrop error', value: error instanceof Error ? error.message : String(error)});
+            }
             const previewPicture = nextShipout.data.picture;
             if (previewPicture !== undefined) {
               previewPicture.xoffset = nextShipout.data.xoffset;
@@ -123,6 +135,7 @@ export abstract class GlyphPreviewWebviewManager extends SelectionWebviewManager
       }
     }
     this.sendRefreshWithInteraction(titleBarItems, {
+      backdrop: backdrop,
       contentGeneralInfo: contentGeneralInfo,
       contentGeneralItems: contentGeneralItems,
       contentItems: aboveCursorItems,
@@ -157,6 +170,9 @@ export abstract class GlyphPreviewWebviewManager extends SelectionWebviewManager
               charic: logCmd.charic,
               xoffset: logCmd.xoffset,
               yoffset: logCmd.yoffset,
+              pixelsPerEm: logCmd.pixelsPerEm,
+              backdrop: logCmd.backdrop,
+              backdropError: logCmd.backdropError,
               picture: picture
             }
           });

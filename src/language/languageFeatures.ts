@@ -69,15 +69,15 @@ function startClient(ctx: vscode.ExtensionContext) {
   languageClient.onRequest('OpenTextDocumentRequest', async (args: OpenTextDocumentRequestArgs): Promise<OpenTextDocumentResponse> => {
     // This is probably not the best way to make the server aware of a TextDocument...
     // Note: openTextDocument doesn't open the document in the GUI.
-    await vscode.workspace.openTextDocument(vscode.Uri.parse(args.uri).path);
+    await vscode.workspace.openTextDocument(vscode.Uri.parse(args.uri));
   });
 
   languageClient.onRequest('OpenAllFilesRequest', async () => {
     // Open all mf files to make server aware of them. (probably not the best way to do this)
-    const uris = await vscode.workspace.findFiles('**/*.mf');
+    const uris = await vscode.workspace.findFiles('**/*.{mf,me}');
     for (const uri of uris) {
       try {
-        await vscode.workspace.openTextDocument(uri.path);
+        await vscode.workspace.openTextDocument(uri);
       } catch (error) {
         if (error instanceof Error && error.name === 'CodeExpectedError') {
           // It's a binary file, ignore it.

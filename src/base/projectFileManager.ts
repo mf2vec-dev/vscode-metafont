@@ -1,4 +1,4 @@
-import { readFileSync, writeFile } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { MfFileManager } from './mfFileManager';
@@ -42,15 +42,13 @@ export class ProjectFileManager {
             this.mfFileManager.mfFileCategoryDecorationProvider?._onDidChangeFileDecorations.fire(mfFile.uri);
           }
         }
-        this.mfFileManager.callRefreshCallbacks();
       }
-      if (this.mfFileManager !== undefined && data.defaultJobPath !== undefined) {
-        let relDefaultJobPath = data.defaultJobPath;
-        const workspaceFolders = vscode.workspace.workspaceFolders;
-        if (workspaceFolders !== undefined && workspaceFolders[0] !== undefined) {
-          relDefaultJobPath = path.resolve(workspaceFolders[0].uri.path, relDefaultJobPath);
-        }
-        this.mfFileManager.setDefaultJobPath(relDefaultJobPath);
+      if (this.mfFileManager !== undefined) {
+        const candidate = typeof data.defaultJobPath === 'string'
+          ? path.resolve(workspaceFolders[0].uri.fsPath, data.defaultJobPath)
+          : undefined;
+        const selected = this.mfFileManager.mfFiles.find((file) => file.uri.fsPath === candidate);
+        this.mfFileManager.setDefaultJobPath(selected?.uri.fsPath, false);
       }
       this.updateProjectFile(); // apply changes (e.g. remove files which no longer exist)
     }
@@ -81,7 +79,7 @@ export class ProjectFileManager {
         mfFiles: mfFiles
       });
       const filePath = vscode.Uri.joinPath(workspaceFolders[0].uri, '.mf-project');
-      writeFile(filePath.fsPath, jsonStr, 'utf8', ()=>{});
+      writeFileSync(filePath.fsPath, jsonStr, 'utf8');
     }
   }
 }
